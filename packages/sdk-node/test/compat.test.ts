@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { Resend } from '../src/compat.ts'
 import { API_KEY, BASE_URL, bodyOf, json } from './helpers.ts'
 
+// Model an unavailable renderer even if the workspace installs the optional peer.
+vi.mock('@react-email/render', () => ({}))
+
 const compat = (responses: (Response | Error)[]) => {
   const queue = [...responses]
   const fetchMock = vi.fn(async () => {
@@ -162,7 +165,7 @@ describe('emails', () => {
   // The point of the never-throws contract: an app that swaps `from 'resend'`
   // for `from 'mailysend/compat'` without installing the renderer gets an error
   // object naming the package, not an exception through code with no try/catch.
-  it('reports a missing @react-email/render as an error rather than a throw', async () => {
+  it('reports an unavailable @react-email/render as an error rather than a throw', async () => {
     const c = compat([])
     const result = await c.resend.emails.send({
       from: 'a@example.com',
