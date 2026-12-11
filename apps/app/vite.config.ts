@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -7,7 +8,7 @@ import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { loadDotEnv } from '../../scripts/load-dotenv.ts'
-import { PRERENDER_PAGES } from './src/content/site-map.ts'
+import { PRERENDER_HEADER, PRERENDER_PAGES } from './src/content/site-map.ts'
 
 /**
  * One config, two deployment targets.
@@ -23,16 +24,6 @@ import { PRERENDER_PAGES } from './src/content/site-map.ts'
 loadDotEnv(new URL('../../', import.meta.url))
 
 /**
- * Prerendering boots the server to render each page, and the Node runtime
- * refuses to start in production without a signing secret — correctly, because
- * a guessable one makes every tracking pixel forgeable. A build-scoped random
- * value satisfies that without asking anyone to put a real secret into a build
- * environment: nothing prerendered is signed, and the value dies with the
- * process. A real `MS_SECRET` in the environment still wins.
- */
-if (!process.env.MS_SECRET) process.env.MS_SECRET = `${randomUUID()}${randomUUID()}`
-
-/**
  * The one version number.
  *
  * Four screens used to carry a hand-written one — the sign-in panel claimed
@@ -42,38 +33,25 @@ if (!process.env.MS_SECRET) process.env.MS_SECRET = `${randomUUID()}${randomUUID
  */
 const VERSION = createRequire(import.meta.url)('./package.json').version as string
 
-/**
- * Prerendering renders every public page through the real server, and the real
- * server redirects `/` to the dashboard on a self-hosted instance. Without this
- * the build would prerender a 302 — or, with `failOnError`, not build at all.
- * The static output is the marketing site; which of it a deployment actually
- * serves at `/` is a runtime decision.
- *
- * `IS_MARKETING_BUILD` is captured before the default is applied, because one
- * thing does depend on the difference: only the marketing deployment may
- * publish `mailysend.com` as its canonical host.
- *
- * Capturing it into a plain `const` was not enough. Vite evaluates this file
- * once per environment — four times for a Cloudflare build, in one process — so
- * the first load's `MS_LANDING = 'marketing'` default was still in
- * `process.env` when the second load read it, and loads two through four each
- * concluded they were the marketing build. Every fork therefore resolved
- * `sitemapHost` to `https://mailysend.com` and baked it into the bundle,
- * which is precisely the failure this guard exists to prevent. The answer is
- * memoised in an environment variable of its own, so that re-evaluating this
- * file cannot change what it decides.
- */
-const ORIGINAL_LANDING = process.env.MS_LANDING_AT_BUILD_START ?? process.env.MS_LANDING ?? ''
-process.env.MS_LANDING_AT_BUILD_START = ORIGINAL_LANDING
-
-const IS_MARKETING_BUILD = ORIGINAL_LANDING === 'marketing'
-if (!process.env.MS_LANDING) process.env.MS_LANDING = 'marketing'
-
 const sitemapHost =
-  process.env.MS_PUBLIC_URL ?? (IS_MARKETING_BUILD ? 'https://mailysend.com' : undefined)
+  process.env.MS_PUBLIC_URL ??
+  (process.env.MS_LANDING === 'marketing' ? 'https://mailysend.com' : undefined)
 
 const target = process.env.MS_TARGET === 'cloudflare' ? 'cloudflare' : 'node'
 const isDev = process.env.NODE_ENV !== 'production'
+const isPrerenderPreview = process.env.TSS_PRERENDERING === 'true'
+// Vite reloads the config for each build environment and for preview.
+if (!isDev) process.env.MS_PRERENDER_TOKEN ??= randomUUID()
+const prerenderToken = isDev ? '' : (process.env.MS_PRERENDER_TOKEN ?? '')
+
+if (target === 'cloudflare' && isPrerenderPreview && !process.env.TMPDIR) {
+  // Miniflare uses the system temp directory for its own SQLite services even
+  // with binding persistence disabled. Default to the workspace filesystem
+  // for this build preview so system temp quotas cannot interrupt prerendering.
+  const tempDir = fileURLToPath(new URL('./.wrangler/prerender-tmp', import.meta.url))
+  mkdirSync(tempDir, { recursive: true })
+  process.env.TMPDIR = tempDir
+}
 
 /**
  * Dev and build write to different directories on purpose.
@@ -118,6 +96,7 @@ export default defineConfig({
   define: {
     __MS_VERSION__: JSON.stringify(VERSION),
     __MS_SITE_URL__: JSON.stringify(sitemapHost ?? ''),
+    __MS_PRERENDER_TOKEN__: JSON.stringify(prerenderToken),
   },
   resolve: {
     alias: [
@@ -166,6 +145,7 @@ export default defineConfig({
       server: { entry: 'server.ts' },
       prerender: {
         enabled: !isDev,
+        headers: { [PRERENDER_HEADER]: prerenderToken },
         // `pages` below is the authoritative list of public documents, and the
         // two switches here are what keep anything else out of it — the sitemap
         // is generated from the same list that drives prerendering.
@@ -184,6 +164,7 @@ export default defineConfig({
         // the entire SEO argument, gone silently. It stayed hidden until the
         // Cloudflare build failed two steps later for a different reason.
         failOnError: true,
+        maxRedirects: 0,
         concurrency: 4,
       },
       pages: PRERENDER_PAGES,
@@ -198,6 +179,17 @@ export default defineConfig({
     }),
     react(),
     tailwindcss(),
-    ...(target === 'cloudflare' ? [cloudflare({ viteEnvironment: { name: 'ssr' } })] : []),
+    ...(target === 'cloudflare'
+      ? [
+          cloudflare({
+            viteEnvironment: { name: 'ssr' },
+            // TanStack sets TSS_PRERENDERING before starting Vite preview.
+            // Use temporary local bindings for that preview so it cannot
+            // read or write the development database or remote bindings.
+            persistState: !isPrerenderPreview,
+            remoteBindings: !isPrerenderPreview,
+          }),
+        ]
+      : []),
   ],
 })

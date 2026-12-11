@@ -1,5 +1,6 @@
 import { queueRole } from '@mailysend/core'
 import { createStartHandler, defaultStreamHandler } from '@tanstack/react-start/server'
+import { PRERENDER_HEADER, PRERENDER_PAGES } from './content/site-map.ts'
 import { DEMO_COOKIE } from './server/api/demo.ts'
 import { api } from './server/api/index.ts'
 import { actorFromSession } from './server/auth.ts'
@@ -30,6 +31,21 @@ import { VERSION } from './version.ts'
  */
 
 const startHandler = createStartHandler(defaultStreamHandler)
+declare const __MS_PRERENDER_TOKEN__: string
+const prerenderPaths = new Set(PRERENDER_PAGES.map(({ path }) => path))
+
+function isPrerenderRequest(request: Request): boolean {
+  if (
+    typeof __MS_PRERENDER_TOKEN__ === 'undefined' ||
+    !__MS_PRERENDER_TOKEN__ ||
+    request.method !== 'GET' ||
+    request.headers.get(PRERENDER_HEADER) !== __MS_PRERENDER_TOKEN__
+  ) {
+    return false
+  }
+  const path = new URL(request.url).pathname.replace(/\/$/, '') || '/'
+  return prerenderPaths.has(path)
+}
 
 /**
  * What to answer when the instance cannot finish booting.
@@ -197,6 +213,10 @@ export default {
     maybeEnv?: Env,
     maybeCtx?: ExecutionContextLike,
   ): Promise<Response> {
+    // The build renders public HTML without booting storage, queues, or cron.
+    // The token and page list keep this path separate from runtime routing.
+    if (isPrerenderRequest(request)) return startHandler(request)
+
     const resolved = await resolve(maybeEnv, maybeCtx)
     // Migrations, the first workspace, and any value the deployment did not
     // configure — resolved here so a one-click deploy with no variables set
