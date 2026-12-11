@@ -21,6 +21,8 @@ import { PUBLIC_PAGES } from './public-pages.ts'
 export type { ChangeFreq, PublicPage }
 export { GUIDES, PUBLIC_PAGES }
 
+export const PRERENDER_HEADER = 'x-ms-prerender'
+
 /** `/guides/<slug>` — the one place this path is constructed. */
 export const guidePath = (slug: string): string => `${GUIDE_BASE}/${slug}`
 

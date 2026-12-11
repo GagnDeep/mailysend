@@ -247,10 +247,9 @@ function Page() {
               sitemap.
             </p>
             <p className="text-[15.5px] leading-[1.7] text-muted">
-              <strong className="text-ink">You do not need a real signing secret to build.</strong>{' '}
-              The prerendering server wants one, so the build generates a random build-scoped value
-              when <Mono>MS_SECRET</Mono> is unset: nothing prerendered is signed, and the value
-              dies with the process. A real secret in the environment still wins.
+              The build renders public pages without starting the database or using a signing
+              secret. Set <Mono>MS_SECRET</Mono> in the runtime environment if you want to manage it
+              yourself.
             </p>
           </>
         ),
