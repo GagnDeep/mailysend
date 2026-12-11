@@ -1,5 +1,5 @@
 import type { SqlStatement } from '@mailysend/platform'
-import { NodeSql } from '@mailysend/platform/node'
+import { NodeQueueBroker, NodeSql } from '@mailysend/platform/node'
 import { describe, expect, it } from 'vitest'
 import { MIGRATIONS, migrate, splitStatements } from '../src/migrate.ts'
 
@@ -105,6 +105,19 @@ describe('migrate', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages'")
       .all<{ name: string }>()
     expect(results).toHaveLength(1)
+  })
+
+  it('preserves the Node queue when recovering a half-applied application schema', async () => {
+    const sql = new NodeSql(':memory:')
+    const queue = new NodeQueueBroker(sql.db, {}).producer('outbound')
+    await queue.send({ emailId: 'email_pending' })
+    await sql.prepare(splitStatements(MIGRATIONS[0]!.sql)[0]!).run()
+
+    await expect(migrate(sql)).resolves.toMatchObject({
+      applied: MIGRATIONS.map((migration) => migration.name),
+    })
+    const queued = await sql.prepare('SELECT body FROM queue_messages').first<{ body: string }>()
+    expect(queued?.body).toBe(JSON.stringify({ emailId: 'email_pending' }))
   })
 
   it('refuses to clear a database that holds a workspace, and says why', async () => {

@@ -56,7 +56,7 @@ export async function migrate(
 
   // Nothing recorded, but objects already in the schema: a previous run died
   // part-way. Recoverable, and only here. See `resetHalfAppliedSchema`.
-  if (done.size === 0) await resetHalfAppliedSchema(sql)
+  if (done.size === 0 && migrations[0]) await resetHalfAppliedSchema(sql, migrations[0])
 
   const applied: string[] = []
   const skipped: string[] = []
@@ -201,10 +201,6 @@ async function applyStepwise(sql: Sql, m: Migration, statements: string[]): Prom
 
 const isPragma = (statement: string): boolean => /^\s*PRAGMA\b/i.test(statement)
 
-/** Tables D1 and SQLite own. Dropping one is not ours to do. */
-const isInternal = (name: string): boolean =>
-  name === '_migrations' || name === 'd1_migrations' || /^(sqlite_|_cf_)/.test(name)
-
 /**
  * Undoes a migration run that died part-way, and only one that cannot have
  * held data.
@@ -227,18 +223,30 @@ const isInternal = (name: string): boolean =>
  * staring at a migration error has lost nothing, and one whose rows were
  * dropped to make an error go away has lost everything.
  */
-async function resetHalfAppliedSchema(sql: Sql): Promise<void> {
+async function resetHalfAppliedSchema(sql: Sql, firstMigration: Migration): Promise<void> {
+  // With no migration recorded, only the first migration could have started.
+  // The Node platform creates queues and other tables in this same database
+  // before migration runs, so recover only tables declared by that migration.
+  const created = new Set(
+    splitStatements(firstMigration.sql).flatMap((statement) => {
+      const ddl = statement.replace(/^(?:\s*--[^\n]*\n|\s*\/\*[\s\S]*?\*\/)*/, '').trimStart()
+      const table = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([a-z_]\w*)["`]?\s*\(/i.exec(
+        ddl,
+      )?.[1]
+      return table ? [table] : []
+    }),
+  )
   const { results } = await sql
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all<{ name: string }>()
-  const owned = results.map((r) => r.name).filter((name) => !isInternal(name))
+  const owned = results.map((r) => r.name).filter((name) => created.has(name))
   if (owned.length === 0) return
 
   // The one table that would make this destructive. Its absence is the common
   // case — the brick happens long before `workspaces` is created — and its
   // presence with a single row means this is a working database whose
   // `_migrations` was lost some other way, which is not ours to resolve.
-  if (owned.includes('workspaces')) {
+  if (results.some(({ name }) => name === 'workspaces')) {
     const row = await sql.prepare('SELECT count(*) AS n FROM workspaces').first<{ n: number }>()
     if ((row?.n ?? 0) > 0) return
   }
