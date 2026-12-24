@@ -21,6 +21,8 @@ Also runs on a plain Node server with no Cloudflare account at all.
 [![Runs on Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020.svg)](https://workers.cloudflare.com/)
 [![Also runs on Node 24](https://img.shields.io/badge/also%20runs%20on-Node%2024-3C873A.svg)](https://nodejs.org/)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-gagndeep-mailysend-2ca17397/badge.svg)](https://www.tensorblock.co/mcp/servers/github-gagndeep-mailysend-2ca17397)
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/GagnDeep/mailysend)
 
 </div>
