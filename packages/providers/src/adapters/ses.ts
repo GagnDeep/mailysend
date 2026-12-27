@@ -93,7 +93,11 @@ export class SesProvider implements Provider {
       ...(this.#config.configurationSetName
         ? { ConfigurationSetName: this.#config.configurationSetName }
         : {}),
-      ...(message.returnPath ? { FeedbackForwardingEmailAddress: message.returnPath } : {}),
+      // `domain.return_path` is a DNS subdomain label (e.g. "cf-bounce"), not a mailbox;
+      // SES v2 rejects FeedbackForwardingEmailAddress values without "@domain".
+      ...(message.returnPath?.includes('@')
+        ? { FeedbackForwardingEmailAddress: message.returnPath }
+        : {}),
       EmailTags: [{ Name: 'mailysend_id', Value: message.emailId }],
     })
 
